@@ -1,10 +1,9 @@
-const express = require('express');
-const router = express.Router();
+const router = require('../utils/asyncRouter')();
 const { db } = require('../database');
 const { requireAdmin } = require('../middleware/auth');
 
-router.get('/', (req, res) => {
-  const categories = db.prepare(`
+router.get('/', async (req, res) => {
+  const categories = await db.prepare(`
     SELECT c.*, COUNT(p.id) as product_count
     FROM categories c
     LEFT JOIN products p ON p.category_id = c.id AND p.status = 'active'
@@ -15,8 +14,8 @@ router.get('/', (req, res) => {
   res.json(categories);
 });
 
-router.get('/all', requireAdmin, (req, res) => {
-  const categories = db.prepare(`
+router.get('/all', requireAdmin, async (req, res) => {
+  const categories = await db.prepare(`
     SELECT c.*, COUNT(p.id) as product_count
     FROM categories c
     LEFT JOIN products p ON p.category_id = c.id
@@ -26,39 +25,39 @@ router.get('/all', requireAdmin, (req, res) => {
   res.json(categories);
 });
 
-router.get('/:id', (req, res) => {
-  const cat = db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.id);
+router.get('/:id', async (req, res) => {
+  const cat = await db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.id);
   if (!cat) return res.status(404).json({ error: 'Categoria não encontrada' });
   res.json(cat);
 });
 
-router.post('/', requireAdmin, (req, res) => {
+router.post('/', requireAdmin, async (req, res) => {
   const { name, slug, description, image, icon, active, order_index } = req.body;
   if (!name || !slug) return res.status(400).json({ error: 'Nome e slug são obrigatórios' });
-  const exists = db.prepare('SELECT id FROM categories WHERE slug = ?').get(slug);
+  const exists = await db.prepare('SELECT id FROM categories WHERE slug = ?').get(slug);
   if (exists) return res.status(400).json({ error: 'Slug já existe' });
-  const result = db.prepare('INSERT INTO categories (name, slug, description, image, icon, active, order_index) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+  const result = await db.prepare('INSERT INTO categories (name, slug, description, image, icon, active, order_index) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
     name, slug, description || null, image || null, icon || null, active !== false ? 1 : 0, order_index || 0
   );
-  res.status(201).json(db.prepare('SELECT * FROM categories WHERE id = ?').get(result.lastInsertRowid));
+  res.status(201).json(await db.prepare('SELECT * FROM categories WHERE id = ?').get(result.lastInsertRowid));
 });
 
-router.put('/:id', requireAdmin, (req, res) => {
+router.put('/:id', requireAdmin, async (req, res) => {
   const { name, slug, description, image, icon, active, order_index } = req.body;
-  const existing = db.prepare('SELECT id FROM categories WHERE id = ?').get(req.params.id);
+  const existing = await db.prepare('SELECT id FROM categories WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Categoria não encontrada' });
-  db.prepare('UPDATE categories SET name=?, slug=?, description=?, image=?, icon=?, active=?, order_index=? WHERE id=?').run(
+  await db.prepare('UPDATE categories SET name=?, slug=?, description=?, image=?, icon=?, active=?, order_index=? WHERE id=?').run(
     name, slug, description || null, image || null, icon || null, active ? 1 : 0, order_index || 0, req.params.id
   );
-  res.json(db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.id));
+  res.json(await db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.id));
 });
 
-router.delete('/:id', requireAdmin, (req, res) => {
-  const existing = db.prepare('SELECT id FROM categories WHERE id = ?').get(req.params.id);
+router.delete('/:id', requireAdmin, async (req, res) => {
+  const existing = await db.prepare('SELECT id FROM categories WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Categoria não encontrada' });
-  const inUse = db.prepare('SELECT COUNT(*) as c FROM products WHERE category_id = ?').get(req.params.id);
+  const inUse = await db.prepare('SELECT COUNT(*) as c FROM products WHERE category_id = ?').get(req.params.id);
   if (inUse.c > 0) return res.status(400).json({ error: 'Categoria possui produtos vinculados. Remova os produtos primeiro.' });
-  db.prepare('DELETE FROM categories WHERE id = ?').run(req.params.id);
+  await db.prepare('DELETE FROM categories WHERE id = ?').run(req.params.id);
   res.json({ message: 'Categoria removida com sucesso' });
 });
 

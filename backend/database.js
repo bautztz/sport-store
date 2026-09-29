@@ -1,14 +1,32 @@
-const Database = require('better-sqlite3');
+const { createClient } = require('@libsql/client');
 const bcrypt = require('bcryptjs');
 const path = require('path');
 
-const dbPath = process.env.DATABASE_PATH || path.join(__dirname, 'sport_store.db');
-const db = new Database(dbPath);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+// Produção: Turso (TURSO_DATABASE_URL + TURSO_AUTH_TOKEN). Local: arquivo SQLite.
+const client = createClient({
+  url: process.env.TURSO_DATABASE_URL || `file:${path.join(__dirname, 'sport_store.db')}`,
+  authToken: process.env.TURSO_AUTH_TOKEN,
+});
 
-function initDatabase() {
-  db.exec(`
+// Mesma interface do better-sqlite3 (prepare().get/all/run), porém assíncrona.
+const db = {
+  prepare(sql) {
+    // libSQL rejeita undefined; o better-sqlite3 gravava NULL nesses casos
+    const exec = (args) => client.execute({ sql, args: args.map(a => (a === undefined ? null : a)) });
+    return {
+      async get(...args) { return (await exec(args)).rows[0]; },
+      async all(...args) { return (await exec(args)).rows; },
+      async run(...args) {
+        const r = await exec(args);
+        return { changes: r.rowsAffected, lastInsertRowid: r.lastInsertRowid != null ? Number(r.lastInsertRowid) : undefined };
+      },
+    };
+  },
+};
+
+async function initDatabase() {
+  await client.execute('PRAGMA foreign_keys = ON');
+  await client.executeMultiple(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -93,11 +111,11 @@ function initDatabase() {
     );
   `);
 
-  seedData();
+  await seedData();
 }
 
-function seedData() {
-  const count = db.prepare('SELECT COUNT(*) as c FROM users').get();
+async function seedData() {
+  const count = await db.prepare('SELECT COUNT(*) as c FROM users').get();
   if (count.c > 0) return;
 
   console.log('🌱 Seeding database...');
@@ -105,10 +123,10 @@ function seedData() {
   const adminPwd = bcrypt.hashSync('admin123', 10);
   const customerPwd = bcrypt.hashSync('123456', 10);
 
-  db.prepare('INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)').run(
+  await db.prepare('INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)').run(
     'Administrador', 'admin@sportstore.com.br', adminPwd, 'admin', '(11) 99999-0000'
   );
-  db.prepare('INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)').run(
+  await db.prepare('INSERT INTO users (name, email, password, role, phone) VALUES (?, ?, ?, ?, ?)').run(
     'João Silva', 'joao@email.com', customerPwd, 'customer', '(11) 98888-1234'
   );
 
@@ -123,9 +141,9 @@ function seedData() {
     ['Suplementos', 'suplementos', 'Whey protein, creatina, BCAA e outros suplementos', 'https://images.unsplash.com/photo-1593095948071-474c5cc2989d?w=600&h=400&fit=crop', '💊', 8],
   ];
   const insC = db.prepare('INSERT INTO categories (name, slug, description, image, icon, order_index) VALUES (?, ?, ?, ?, ?, ?)');
-  cats.forEach(c => insC.run(...c));
+  for (const c of cats) await insC.run(...c);
 
-  const g = (slug) => db.prepare('SELECT id FROM categories WHERE slug = ?').get(slug)?.id;
+  const g = async (slug) => (await db.prepare('SELECT id FROM categories WHERE slug = ?').get(slug))?.id;
 
   const products = [
     // Academia
@@ -171,21 +189,21 @@ function seedData() {
   ];
 
   const insP = db.prepare(`INSERT INTO products (code, name, description, category_id, price, sale_price, stock, brand, image, featured, best_seller, sizes, colors, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')`);
-  products.forEach(p => {
-    const catId = g(p.cat);
-    if (catId) insP.run(p.code, p.name, p.desc, catId, p.price, p.sale, p.stock, p.brand, p.img, p.feat || 0, p.best || 0, p.sizes || '[]', p.colors || '[]');
-  });
+  for (const p of products) {
+    const catId = await g(p.cat);
+    if (catId) await insP.run(p.code, p.name, p.desc, catId, p.price, p.sale, p.stock, p.brand, p.img, p.feat || 0, p.best || 0, p.sizes || '[]', p.colors || '[]');
+  }
 
   // Sample orders
-  const userId = db.prepare('SELECT id FROM users WHERE role = ?').get('customer')?.id;
+  const userId = (await db.prepare('SELECT id FROM users WHERE role = ?').get('customer'))?.id;
   if (userId) {
-    db.prepare(`INSERT INTO orders (order_number, user_id, status, items, subtotal, shipping_cost, total, payment_method, payment_status, shipping_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    await db.prepare(`INSERT INTO orders (order_number, user_id, status, items, subtotal, shipping_cost, total, payment_method, payment_status, shipping_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       'SS2024001', userId, 'delivered',
       JSON.stringify([{ product_id: 1, name: 'Camiseta Dry Fit Performance', price: 59.90, quantity: 2, image: 'https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?w=100' }]),
       119.80, 15.00, 134.80, 'pix', 'paid',
       JSON.stringify({ street: 'Rua das Flores', number: '123', city: 'São Paulo', state: 'SP', cep: '01310-100' })
     );
-    db.prepare(`INSERT INTO orders (order_number, user_id, status, items, subtotal, shipping_cost, total, payment_method, payment_status, shipping_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    await db.prepare(`INSERT INTO orders (order_number, user_id, status, items, subtotal, shipping_cost, total, payment_method, payment_status, shipping_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       'SS2024002', userId, 'processing',
       JSON.stringify([{ product_id: 13, name: 'Tênis Running Pro Max', price: 279.90, quantity: 1, image: 'https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=100' }]),
       279.90, 0, 279.90, 'credit_card', 'paid',

@@ -38,9 +38,19 @@ app.post('/api/shipping/calculate', (req, res) => {
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));
 
-initDatabase();
-
-app.listen(PORT, () => {
-  console.log(`\n🚀 Sport Store API running on http://localhost:${PORT}`);
-  console.log(`📦 Database initialized\n`);
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: 'Erro interno do servidor' });
 });
+
+initDatabase()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`\n🚀 Sport Store API running on http://localhost:${PORT}`);
+      console.log(`📦 Database initialized\n`);
+    });
+  })
+  .catch(err => {
+    console.error('Falha ao inicializar o banco:', err);
+    process.exit(1);
+  });
